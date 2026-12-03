@@ -84,28 +84,22 @@ Planned stack from the project brief; replace this list if the implementation us
 
 ## Repository Structure
 
-The following is the suggested layout. Update it to match the repository before submission.
+The repository initially contained only this README. The current implementation adds the following frontend; the backend, detector, database, and Redis services are not present in this checkout.
 
 ```text
 overlay-proctor/
 ├── client/
+│   ├── index.html
+│   ├── package.json
 │   └── src/
-│       ├── detector/       # observers, fingerprints, scanner, batcher
-│       ├── pages/          # candidate, proctor, and admin screens
-│       ├── realtime/       # Socket.IO client and reconnect handling
-│       └── components/     # session grid, tiles, feeds, timelines
-├── server/
-│   ├── src/
-│   │   ├── models/         # User, Exam, Session, Flag, Fingerprint
-│   │   ├── routes/         # REST endpoints
-│   │   ├── scoring/        # scoring, thresholds, debounce
-│   │   ├── realtime/       # Socket.IO rooms and Redis adapter
-│   │   └── redis/          # counters and signal windows
-│   └── loadtest/           # concurrent socket client script and report
-├── .env.example
+│       ├── App.jsx          # Candidate and proctor workflows
+│       ├── styles.css       # Responsive app and exam layouts
+│       └── services/        # Configurable REST and Socket.IO clients
 ├── PROMPTS.md
 └── README.md
 ```
+
+The current client includes a candidate exam list, instructions, monitored exam view, timer, question palette and submission state. The proctor view includes overview counts, candidate search/filter/sort, a flag feed, timeline and review notes. Sample records appear only when `VITE_DEMO_MODE=true`; they are labeled as demo data. The live client requires API and event mappings supplied through the environment because this repository does not contain implemented routes or confirmed team contracts. Admin screens, reports, exports, and a backend are not implemented here.
 
 ## Local Setup
 
@@ -118,7 +112,7 @@ overlay-proctor/
 
 ### Install and run
 
-These commands assume the suggested `client/` and `server/` directories. Adjust them to the actual package scripts in the repository.
+The frontend lives under `client/`. There is no `server/` directory in this checkout.
 
 1. Clone the team repository and enter it:
 
@@ -127,31 +121,16 @@ These commands assume the suggested `client/` and `server/` directories. Adjust 
    cd [REPOSITORY_DIRECTORY]
    ```
 
-2. Create local environment files from the examples and fill in local values. Do not commit `.env` files or real secrets.
-
-   ```bash
-   cd server
-   npm install
-   cp .env.example .env
-   ```
-
-   On Windows PowerShell, use `Copy-Item .env.example .env` instead of `cp` if needed.
-
-3. Start the backend using the script defined in `server/package.json`:
-
-   ```bash
-   npm run dev
-   ```
-
-4. In another terminal, install and start the frontend:
+2. Install the frontend dependencies and choose demo mode or configure the confirmed backend contract. Do not commit `.env` files or real secrets.
 
    ```bash
    cd client
    npm install
+   copy .env.example .env.local
    npm run dev
    ```
 
-5. If a seed script is provided, run it using its actual package script (for example, `npm run seed`) and use the generated demo accounts below.
+   Set `VITE_DEMO_MODE=true` for the local sample experience. For live use, set it to `false`, configure `VITE_API_URL`, map each service key in `VITE_API_ENDPOINTS`, and map confirmed Socket.IO event names in `VITE_SOCKET_EVENTS`. The `.env.example` documents the keys. No backend service or seed script is included in this checkout.
 
 Document the exact working commands, required Node version, and seed behavior after verifying them on a fresh checkout.
 
@@ -174,7 +153,7 @@ Never use the example values as production secrets. Keep real credentials in loc
 
 ## API Overview
 
-Base path: `/api/v1`. Protected endpoints require the configured authentication mechanism, such as `Authorization: Bearer <accessToken>`. Every protected endpoint must check the caller's role and resource access on the server.
+The paths below are the original project proposal only. No backend route is implemented in this checkout, so the frontend does not assume these paths. Map the service keys to the agreed routes after Abhishek confirms the API contract. Protected endpoints must check the caller's role and resource access on the server.
 
 | Method | Endpoint | Access | Purpose |
 |---|---|---|---|
