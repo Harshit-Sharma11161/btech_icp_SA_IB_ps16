@@ -50,9 +50,9 @@ export async function api(
     window.location.origin
   );
 
-  Object.entries(params || {}).forEach(([key, value]) => {
-    if (value != null && !pathParams.has(key)) {
-      url.searchParams.set(key, value);
+  Object.entries(params || {}).forEach(([paramKey, value]) => {
+    if (value != null && !pathParams.has(paramKey)) {
+      url.searchParams.set(paramKey, value);
     }
   });
 
@@ -63,49 +63,59 @@ export async function api(
       ? timeoutMs
       : 15000;
 
-  const timeoutId = setTimeout(() => controller.abort(), safeTimeout);
-
-  let response;
+  const timeoutId = setTimeout(
+    () => controller.abort(),
+    safeTimeout
+  );
 
   try {
-    response = await fetch(url, {
+    const response = await fetch(url, {
       method,
       headers: {
-        ...(body ? { 'Content-Type': 'application/json' } : {}),
+        ...(body !== undefined
+          ? { 'Content-Type': 'application/json' }
+          : {}),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
-      body: body ? JSON.stringify(body) : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
       credentials: 'include',
       signal: controller.signal,
     });
+
+    if (response.status === 401) {
+      setAccessToken('');
+      window.dispatchEvent(new CustomEvent('session:expired'));
+      throw new Error('Your session expired. Sign in again to continue.');
+    }
+
+    const payload =
+      response.status === 204
+        ? null
+        : await response.json().catch(() => null);
+
+    if (!response.ok) {
+      throw new Error(
+        payload?.message ||
+        payload?.error ||
+        `Request failed (${response.status}).`
+      );
+    }
+
+    return payload?.data ?? payload;
   } catch (error) {
     if (error.name === 'AbortError') {
       throw new Error(`Request timed out after ${safeTimeout}ms.`);
+    }
+
+    if (error instanceof TypeError) {
+      throw new Error(
+        'Unable to connect to the server. Check your internet connection or backend URL.'
+      );
     }
 
     throw error;
   } finally {
     clearTimeout(timeoutId);
   }
-
-  if (response.status === 401) {
-    setAccessToken('');
-    window.dispatchEvent(new CustomEvent('session:expired'));
-    throw new Error('Your session expired. Sign in again to continue.');
-  }
-
-  const payload =
-    response.status === 204
-      ? null
-      : await response.json().catch(() => null);
-
-  if (!response.ok) {
-    throw new Error(
-      payload?.message ||
-      payload?.error ||
-      `Request failed (${response.status}).`
-    );
-  }
-
-  return payload?.data ?? payload;
 }
+
