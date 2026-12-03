@@ -1,285 +1,170 @@
-Browser Overlay Detection Dashboard
+# ProctorShield — Browser Overlay Detection Dashboard
 
-**PS16 | Full Stack Development End-Term 2026**  
-**Team:** [Add team name]  
-**Status:** Project README draft — update the implementation checklist and links before submission.
+**PS16 | Full Stack Development End-Term 2026**
 
 ## Team
 
 | Name | Roll No. | GitHub | Primary responsibility |
 |---|---|---|---|
-| Harshit | [2415000666] | [Harshit-Sharma11161] | Candidate-side browser overlay detector and signal batching |
-| Krishna | [2415000842] | [ShikariBhau] | Realtime events, Redis scaling, scoring, debounce, and load test |
-| Abhishek | [2415000045] | [abhishek241105] | Authentication, roles, exams, sessions, and admin APIs |
-| Kunal | [2415000868] | [kunalsharma1970] | Candidate page, proctor console, review workflow, and frontend integration |
+| Harshit | 2415000666 | Harshit-Sharma11161 | Candidate-side browser overlay detector and signal batching |
+| Krishna | 2415000842 | ShikariBhau | Realtime events, Redis scaling, scoring, debounce, and load test |
+| Abhishek | 2415000045 | abhishek241105 | Authentication, roles, exams, sessions, and admin APIs |
+| Kunal | 2415000868 | kunalsharma1970 | Candidate page, proctor console, review workflow, and frontend integration |
 
-Each member should commit from their own GitHub account. All members share integration, code review, demo preparation, documentation, and viva readiness.
+## Features
 
-## Project Overview
-
-The Browser Overlay Detection Dashboard is a proctoring aid for monitored online exams. It collects lightweight browser integrity signals from a candidate's exam page, combines signals on the server, and displays reviewable flags to a proctor in real time.
-
-The detector uses multiple best-effort signals, such as suspicious fixed-position DOM elements, known extension fingerprints, unexpected shadow roots, focus changes, and visibility changes. Individual signals can be noisy, so the system scores and debounces them before raising a flag. A flag is evidence for a human proctor to review; it is not an automatic finding of misconduct.
-
-Detection runs in the candidate's exam page while monitoring is active. Candidates should be informed that integrity monitoring is in progress. The system collects integrity metadata only. It must not capture screens or record keystrokes.
-
-## Features and Implementation Status
-
-Mark an item complete only after it is implemented and verified in the current repository.
-
-- [ ] Authentication with hashed passwords and protected routes
-- [ ] Role-based access for Candidate, Proctor, and Admin
-- [ ] Exam creation, updates, and candidate/proctor assignment
-- [ ] Candidate monitored session start, heartbeat, reconnect, and end
-- [ ] Layered overlay and extension signal detection
-- [ ] Client-side batching and reconnect buffering
-- [ ] Server-side signal scoring, severity assignment, and duplicate debounce
-- [ ] Real-time proctor updates over exam-specific WebSocket rooms
-- [ ] Redis pub/sub or Socket.IO Redis adapter for multi-instance operation
-- [ ] Proctor session grid, flag feed, candidate timeline, and review notes
-- [ ] Admin fingerprint and sensitivity configuration
-- [ ] Exam report and CSV/PDF export
-- [ ] Seed data and demo accounts for each role
-- [ ] Load test and results report for concurrent sessions
-- [ ] Demo overlay script or browser extension
-- [ ] Deployment and demo video
-
-## Roles
-
-| Role | Capabilities |
-|---|---|
-| Candidate | Join an assigned exam, take the monitored test, and send integrity signals and heartbeats for the active session. |
-| Proctor | Monitor assigned exams, view live session status and flags, inspect evidence, add notes, and mark flags reviewed. |
-| Admin | Create and configure exams, assign candidates and proctors, manage fingerprints and thresholds, and view or export reports. |
+- [x] Authentication with bcrypt password hashing, JWT access tokens, Zod validation, and auth rate limiting
+- [x] Role-based access control (`CANDIDATE`, `PROCTOR`, `ADMIN`) enforced on every protected REST and Socket.IO handler
+- [x] Exam creation/editing, sensitivity configuration (`LOW` | `MEDIUM` | `HIGH`), and searchable candidate/proctor assignment
+- [x] Candidate monitored exam flow with consent notice, 3 MCQs + 1 text question, countdown timer, and persistent monitoring badge
+- [x] Layered client detector (`MutationObserver`, 5s high-z/fixed scan, known extension fingerprints, open shadow roots, focus/visibility) with `[data-proctor="1"]` exclusion and 2.5s batching
+- [x] Reconnect buffering and HTTP fallback (`POST /api/v1/sessions/:id/signals`) + 10s heartbeats and 15s stale-heartbeat sweeper
+- [x] Server-side 30s sliding-window scoring, sensitivity thresholds, and 60s severity-escalating debounce (raw signals never hit MongoDB)
+- [x] Virtualised Proctor Console (`react-virtuoso` grid + `React.memo` tiles + delta updates + live flag feed + throttled `exam:summary`)
+- [x] Candidate drill-down flag timeline with evidence inspection, proctor notes, and `SUSPICIOUS` / `CLEARED` review verdicts
+- [x] Admin fingerprint & threshold manager (including allowed-tool downgrade, e.g. Grammarly)
+- [x] Integrity reports with Recharts signal-type chart, CSV export (`?format=csv`), and PDF export (`?format=pdf`)
+- [x] Optional Redis pub/sub adapter, Redis counters/windows, and 3s buffered `insertMany` flag writes (graceful in-memory fallback when `REDIS_URL` is unset)
+- [x] Load test (`server/loadtest/spawnClients.js`) and Manifest V3 demo overlay (`demo-overlay/`)
 
 ## Architecture
 
 ```text
-Candidate exam page
-  └─ Detector module: DOM/fingerprint/focus signals → batch buffer
-       └─ WebSocket (HTTP fallback if disconnected)
-            └─ Express + Socket.IO server
-                 ├─ Validate session and signal payloads
-                 ├─ Score signals and debounce duplicate flags
-                 ├─ Redis: pub/sub, live counters, recent signal windows
-                 └─ MongoDB: users, exams, sessions, configuration, raised flags
-                      └─ Exam room events → Proctor console
+Candidate Exam Page (React + Vite, tagged with data-proctor="1")
+  └─ client/src/detector/ (MutationObserver, 5s scan, fingerprints, shadow DOM, focus)
+       └─ 2.5s batcher -> Socket.IO signals:batch (or HTTP POST /sessions/:id/signals fallback)
+            └─ Express + Socket.IO Server (JWT auth, Zod validation, role guards)
+                 ├─ scoring/ (30s sliding window, sensitivity thresholds, 60s debounce)
+                 ├─ redis/   (pub/sub adapter, live counters, sorted-set windows, 3s flag buffer)
+                 │            └─ graceful in-memory fallback when REDIS_URL is unset
+                 └─ MongoDB  (Users, Exams, Sessions, Fingerprints, Thresholds, raised Flags only)
+                      └─ exam:<examId> room (flag:new, session:status, 1/s throttled exam:summary)
+                           └─ Proctor Console (VirtuosoGrid delta tiles + live flag feed)
 ```
 
-The client batches signals instead of sending one event per DOM mutation. The server persists raised flags and their relevant evidence, rather than writing every raw signal to MongoDB. The proctor interface should receive summary and delta updates and virtualise large session lists.
+## Tech Stack
 
-## Technology Stack
-
-Planned stack from the project brief; replace this list if the implementation uses different libraries.
-
-- **Frontend:** React with Vite or Next.js, Tailwind CSS, and a component library
-- **Realtime client:** Socket.IO client
-- **Detector:** TypeScript or JavaScript using `MutationObserver`, DOM scans, and browser focus/visibility events
-- **Backend:** Node.js, Express, and Socket.IO
-- **Database:** MongoDB with Mongoose
-- **Live state and scaling:** Redis with the Socket.IO Redis adapter
-- **Validation and security:** Zod/Joi/express-validator, bcrypt, JWT, Helmet, CORS configuration, and auth rate limiting
-- **Load testing:** k6, Artillery, or a Node.js Socket.IO client script
-- **Deployment:** [Add actual frontend, API, database, and Redis providers]
-
-## Repository Structure
-
-The repository initially contained only this README. The current implementation adds the following frontend; the backend, detector, database, and Redis services are not present in this checkout.
-
-```text
-overlay-proctor/
-├── client/
-│   ├── index.html
-│   ├── package.json
-│   └── src/
-│       ├── App.jsx          # Candidate and proctor workflows
-│       ├── styles.css       # Responsive app and exam layouts
-│       └── services/        # Configurable REST and Socket.IO clients
-├── PROMPTS.md
-└── README.md
-```
-
-The current client includes a candidate exam list, instructions, monitored exam view, timer, question palette and submission state. The proctor view includes overview counts, candidate search/filter/sort, a flag feed, timeline and review notes. Sample records appear only when `VITE_DEMO_MODE=true`; they are labeled as demo data. The live client requires API and event mappings supplied through the environment because this repository does not contain implemented routes or confirmed team contracts. Admin screens, reports, exports, and a backend are not implemented here.
+- **Frontend:** React 18 (Vite), Tailwind CSS, React Router, `socket.io-client`, `react-virtuoso`, Recharts, `lucide-react`
+- **Backend:** Node.js (v24.12.0), Express, Socket.IO, `@socket.io/redis-adapter`, Mongoose, `ioredis`, Zod, `bcrypt`, `jsonwebtoken`, `helmet`, `cors`, `express-rate-limit`, `pdfkit`
+- **Database & Scaling:** MongoDB + optional Redis
+- **Tooling:** ESLint, Prettier, `concurrently`, `node --test`
 
 ## Local Setup
 
 ### Prerequisites
+- Node.js 20+ (tested on Node `v24.12.0`, npm `11.6.2`)
+- MongoDB running locally on `127.0.0.1:27017` (or MongoDB Atlas URI)
+- Optional: Redis (`REDIS_URL`); leave blank in `.env` for single-node in-memory fallback
 
-- Node.js and npm versions compatible with the project (record the exact versions here)
-- MongoDB connection string
-- Redis connection string if Redis-backed realtime scaling is enabled
-- Git
-
-### Install and run
-
-The frontend lives under `client/`. There is no `server/` directory in this checkout.
-
-1. Clone the team repository and enter it:
-
+### Install and Run
+1. Install root, server, and client dependencies:
    ```bash
-   git clone [TEAM_REPOSITORY_URL]
-   cd [REPOSITORY_DIRECTORY]
-   ```
-
-2. Install the frontend dependencies and choose demo mode or configure the confirmed backend contract. Do not commit `.env` files or real secrets.
-
-   ```bash
-   cd client
    npm install
-   copy .env.example .env.local
+   npm --prefix server install
+   npm --prefix client install
+   ```
+2. Copy environment templates:
+   ```bash
+   cp server/.env.example server/.env
+   cp client/.env.example client/.env
+   ```
+   *(On Windows PowerShell use `Copy-Item server/.env.example server/.env` and `Copy-Item client/.env.example client/.env`.)*
+3. Seed demo users, fingerprints, thresholds, and an active demo exam:
+   ```bash
+   npm run seed
+   ```
+4. Start both backend (`http://localhost:5000`) and frontend (`http://localhost:5173`):
+   ```bash
    npm run dev
    ```
+5. Run scoring unit tests and linting:
+   ```bash
+   npm test
+   npm run lint
+   ```
 
-   Set `VITE_DEMO_MODE=true` for the local sample experience. For live use, set it to `false`, configure `VITE_API_URL`, map each service key in `VITE_API_ENDPOINTS`, and map confirmed Socket.IO event names in `VITE_SOCKET_EVENTS`. The `.env.example` documents the keys. No backend service or seed script is included in this checkout.
+## Test Credentials
 
-Document the exact working commands, required Node version, and seed behavior after verifying them on a fresh checkout.
-
-## Environment Variables
-
-Copy `.env.example` to `.env` and document every variable read by the application in `.env.example`. The names below are common examples only; make them match the actual code.
-
-| Variable | Purpose | Example value |
+| Role | Email | Password |
 |---|---|---|
-| `PORT` | Backend HTTP/WebSocket port | `5000` |
-| `MONGODB_URI` | MongoDB connection string | `mongodb://127.0.0.1:27017/overlay_proctor` |
-| `REDIS_URL` | Redis connection string | `redis://127.0.0.1:6379` |
-| `JWT_ACCESS_SECRET` | Secret used to sign access tokens | Use a long random local secret |
-| `JWT_ACCESS_EXPIRES_IN` | Access token lifetime | `15m` |
-| `CLIENT_ORIGIN` | Allowed frontend origin for CORS | `http://localhost:5173` |
-| `VITE_API_URL` | Frontend API base URL, if using Vite | `http://localhost:5000/api/v1` |
-| `VITE_SOCKET_URL` | Frontend Socket.IO server URL, if configured separately | `http://localhost:5000` |
+| Admin | `admin@demo.com` | `Admin@123` |
+| Proctor | `proctor@demo.com` | `Proctor@123` |
+| Candidate 1–5 | `candidate1@demo.com` .. `candidate5@demo.com` | `Candidate@123` |
 
-Never use the example values as production secrets. Keep real credentials in local environment files or the deployment provider's secret manager.
+## API Documentation
 
-## API Overview
-
-The paths below are the original project proposal only. No backend route is implemented in this checkout, so the frontend does not assume these paths. Map the service keys to the agreed routes after Abhishek confirms the API contract. Protected endpoints must check the caller's role and resource access on the server.
+Base URL: `/api/v1` · Auth header: `Authorization: Bearer <accessToken>`
 
 | Method | Endpoint | Access | Purpose |
 |---|---|---|---|
-| `POST` | `/auth/register` | Public/Admin, per implementation policy | Create an account or an admin-managed candidate account |
-| `POST` | `/auth/login` | Public | Authenticate and return/set session credentials |
-| `POST` | `/exams` | Admin | Create an exam and its configuration |
-| `PATCH` | `/exams/:id` | Admin | Update exam details and assignments |
-| `GET` | `/exams/:id` | Proctor/Admin | Read exam details and live summary |
-| `POST` | `/exams/:id/sessions` | Assigned Candidate | Start a monitored session |
-| `POST` | `/sessions/:id/end` | Session Candidate | End the active session |
-| `GET` | `/exams/:id/sessions` | Proctor/Admin | List exam sessions with pagination |
-| `GET` | `/sessions/:id/flags` | Proctor/Admin | Read a session's flag timeline |
-| `PATCH` | `/flags/:id` | Proctor/Admin | Add a note, review a flag, or record a verdict |
-| `GET`, `PATCH` | `/admin/fingerprints` | Admin | List and update fingerprints and thresholds |
-| `GET` | `/exams/:id/report` | Proctor/Admin | View or export an exam report |
-| `POST` | `/sessions/:id/signals` | Session Candidate | HTTP fallback for batched signals when WebSocket is unavailable |
+| `POST` | `/auth/register` | Public / Admin | Register account (`CANDIDATE` by default) |
+| `POST` | `/auth/login` | Public | Authenticate and receive JWT access token |
+| `GET` | `/auth/me` | Authenticated | Return current user profile |
+| `GET` | `/users` | Admin | Paginated list of users for exam assignment |
+| `GET` | `/exams` | Role-filtered | List exams (`?page&limit&sort&search`) |
+| `POST` | `/exams` | Admin | Create exam (`title`, `startAt`, `endAt`, `sensitivity`) |
+| `PATCH` | `/exams/:id` | Admin | Update exam config and assign `candidateIds` / `proctorIds` |
+| `GET` | `/exams/:id` | Proctor, Admin, Candidate | Exam details (+ live summary for Proctor/Admin) |
+| `POST` | `/exams/:id/sessions` | Assigned Candidate | Start or resume monitored session (`sessionId`, `wsToken`) |
+| `POST` | `/sessions/:id/end` | Session Candidate | End active session |
+| `GET` | `/exams/:id/sessions` | Proctor, Admin | Paginated exam sessions list |
+| `GET` | `/sessions/:id/flags` | Proctor, Admin | Flag timeline with evidence for a session |
+| `PATCH` | `/flags/:id` | Proctor, Admin | Mark reviewed, add note, set verdict (`SUSPICIOUS` \| `CLEARED`) |
+| `GET` | `/fingerprints/active` | Authenticated | Active fingerprint matchers for client detector |
+| `GET`, `PATCH` | `/admin/fingerprints` | Admin | List/add/edit/toggle fingerprints and thresholds |
+| `GET` | `/exams/:id/report` | Proctor (own), Admin | Integrity report (`?format=json`, `?format=csv`, or `?format=pdf`) |
+| `POST` | `/sessions/:id/signals` | Session Candidate | HTTP fallback calling the same scoring pipeline |
 
-Use a consistent JSON success/error format, validate request bodies on the server, and paginate list endpoints. Update this table to reflect the routes actually implemented.
+### Socket.IO Events
+- Handshake auth: `socket.handshake.auth.token` (JWT)
+- Client → Server: `session:join { sessionId, token }`, `signals:batch { sessionId, signals[] }`, `heartbeat { sessionId, focused }`, `proctor:join { examId }`
+- Server → `exam:<examId>`: `flag:new`, `session:status`, `exam:summary` (throttled max 1/sec)
 
-## Realtime Events
+## Demo Overlay
 
-| Event | Direction | Purpose |
-|---|---|---|
-| `session:join` | Candidate → server | Authenticate and join the candidate's exam/session room |
-| `signals:batch` | Candidate → server | Send a batch of compact signal codes, severities, timestamps, and limited metadata |
-| `heartbeat` | Candidate → server | Report session liveness and focus state periodically |
-| `proctor:join` | Proctor → server | Subscribe an authorised proctor to an exam room |
-| `flag:new` | Server → proctor room | Push a newly raised flag and review evidence |
-| `session:status` | Server → proctor room | Push candidate online/offline/flagged status changes |
-| `exam:summary` | Server → proctor room | Push aggregate online and flag counts |
+- **Chrome Extension (Manifest V3):** Load unpacked folder `demo-overlay/` in `chrome://extensions` (Developer Mode) and open the Candidate Exam page. It injects `#sider-demo-overlay` (`position: fixed; z-index: 2147483647`) with a `chrome-extension://` iframe.
+- **Console Snippet Alternative:** Paste `demo-overlay/console-snippet.js` into browser DevTools Console while taking a demo exam.
 
-The server must validate the session token and room permissions. On reconnect, the client should resend buffered signals or use the HTTP fallback. A missed heartbeat should update session status according to the configured timeout.
+## Load Test Results
 
-## Data Model Summary
+Run against 1 instance or split across 2 Redis-backed instances:
+```bash
+# Single server (500 clients, 20s):
+node server/loadtest/spawnClients.js 500 20000
 
-- **User:** name, unique email, password hash, role, active status
-- **Exam:** title, exam window, sensitivity, assigned candidates/proctors, fingerprint configuration
-- **Session:** exam and candidate references, status, start/end times, last heartbeat, flag count, maximum severity, limited browser context
-- **Flag:** session and exam references, signal code, severity, score, evidence, raised time, review status, reviewer, note, verdict
-- **Fingerprint:** name/tool, matcher, weight, severity, active status
-- **Threshold configuration:** sensitivity, scoring window, and threshold values
+# Two server instances on ports 4000 and 4001 sharing Redis:
+LOADTEST_URLS=http://127.0.0.1:4000,http://127.0.0.1:4001 node server/loadtest/spawnClients.js 500 20000
+```
 
-Use indexes for frequent lookups (for example, session by exam and candidate, and flags by session and raised time). Keep raw high-volume signals in short-lived/aggregated live state where appropriate; persist raised flags and the evidence needed for review.
+Measured local benchmarks (local Windows host, MongoDB 8.2, Redis 8.0.5 via WSL2, 20.1s duration, 1 in 20 clients emitting `KNOWN_FINGERPRINT` + `FIXED_HIGH_Z_NODE`, 25 total flags expected):
 
-## Detection, Scoring, and Privacy
+| Mode | Clients | Connected | Events/sec | Avg Latency | p95 Latency | Errors |
+|---|---:|---:|---:|---:|---:|---:|
+| In-memory (1 instance) | 500 | 500 | 115.9 | 48 ms | 169 ms | 0 |
+| Redis (1 instance) | 500 | 500 | 115.7 | 137 ms | 476 ms | 0 |
+| Redis (2 instances: 4000 + 4001) | 500 | 500 | 116.2 | 16 ms | 46 ms | 0 |
 
-### Detection signals
+Cross-instance pub/sub + 3s buffered `insertMany` + live Redis key verification:
+```bash
+npm --prefix server run test:redis
+```
 
-The detector may combine the following lightweight signals. Document which ones are actually implemented and tested:
+## Honest Detection Write-up
 
-- New fixed or absolute high-z-index elements covering a meaningful portion of the viewport
-- Periodic scans for overlay-shaped elements
-- Known extension markers, such as configured selectors or extension iframe URLs
-- Unexpected open shadow roots or foreign top-level nodes
-- Window blur, focus, and document visibility changes
-- Large unexplained DOM node-count changes
-- Supporting signals such as paste or shortcut events, if included
+### What We Can Detect
+1. **Added Overlay DOM Nodes (`MutationObserver`):** Catches extensions injecting `position: fixed` or `absolute` nodes with `z-index > 9999` covering >10% of the viewport (`FIXED_HIGH_Z_NODE`).
+2. **Periodic Shape Scan (every 5s):** Catches overlays that modify styles after insertion or exist before monitoring starts.
+3. **Known Extension Fingerprints:** Matches configured selectors such as `iframe[src^="chrome-extension://"]`, Sider/Cluely id/class markers, and Grammarly elements (`KNOWN_FINGERPRINT`).
+4. **Open Shadow Roots:** Detects non-proctor elements exposing `element.shadowRoot` (`SHADOW_ROOT`).
+5. **Focus & Visibility Changes:** Tracks `window.blur` (`WINDOW_BLUR`) and `document.visibilityState === 'hidden'` (`TAB_HIDDEN`) as low-weight supporting signals.
+6. **Self-UI Exclusion & Low Overhead:** All application UI carries `data-proctor="1"` and is skipped in `O(1)` during scans; `WeakSet` tracking prevents re-reporting static nodes; signals batch every 2.5s.
 
-Tag application-owned elements (for example, with `data-proctor="1"`) and exclude them from detection. Debounce repeated observations of the same persistent element. Tune thresholds by sensitivity; do not claim perfect detection. Browser security restrictions mean some extension resources and closed shadow roots cannot be inspected from a normal page.
+### What We Cannot Detect (100% Detection Is Not Claimed)
+- **Closed Shadow Roots (`mode: 'closed'`):** Page JavaScript cannot inspect `element.shadowRoot` on closed shadow DOMs.
+- **Native OS Windows / Browser Side Panels:** OS-level floating windows (e.g. desktop Electron overlays) or Chrome's built-in Side Panel outside the page DOM do not trigger DOM mutations.
+- **Extensions with Randomized / Non-DOM Injections:** Extensions that avoid fixed high-z containers, inject via browser-privileged layers, or obfuscate class/id attributes will not match known fingerprints.
+- **Legitimate Extensions & Accessibility Tools:** Screen readers, password managers, or Grammarly can trigger overlays or focus shifts; flags must always be reviewed by a human proctor.
 
-### Privacy commitments
-
-- Show a clear monitoring notice on the candidate exam page.
-- Collect only metadata needed for integrity review.
-- Do not record keystrokes or capture the candidate's screen.
-- Present flags as reviewable signals, not automatic accusations.
-- Restrict flag evidence and reports to authorised proctors/admins.
-
-## Demo and Test Accounts
-
-Fill these details only after creating and verifying the accounts. Do not put real personal or production credentials in this public README.
-
-| Role | Demo email | Demo password |
-|---|---|---|
-| Admin | [Add seeded demo account] | [Add disposable demo password] |
-| Proctor | [Add seeded demo account] | [Add disposable demo password] |
-| Candidate | [Add seeded demo account] | [Add disposable demo password] |
-
-**Demo overlay:** [Add instructions or path to the test script/extension.]  
-**Demo video:** [Add the 3–5 minute demo link.]  
-**Live frontend:** [Add URL.]  
-**Live backend/API:** [Add URL.]  
-**API documentation:** [Add Postman, Swagger, or collection link.]
-
-## Load Test
-
-The project should include a script that opens concurrent Socket.IO candidate connections and sends small signal batches at the intended interval. Record actual results; do not claim support for 500 users based only on architecture.
-
-| Metric | Result |
-|---|---|
-| Concurrent connections | [Record measured count] |
-| Signal batches per second | [Record measured rate] |
-| Median / p95 event-to-dashboard latency | [Record measurements] |
-| Server CPU and memory | [Record environment and measurements] |
-| Test duration and machine/provider | [Record details] |
-
-Run command: `[Add actual load-test command]`  
-Results report: `[Add file path or link]`
-
-## Reports and Known Limitations
-
-Reports should summarise sessions and flags by candidate and signal type, and should support the export formats actually implemented. A report must preserve the distinction between a detector signal and a human-reviewed verdict.
-
-Known limitations to update based on the implementation:
-
-- In-page detection cannot guarantee detection of every browser extension or overlay.
-- Some extension resources are inaccessible unless explicitly exposed by the extension.
-- Focus changes and overlay-shaped elements can have legitimate causes and may produce false positives.
-- Detection quality depends on the configured fingerprints, scoring weights, thresholds, and browser behavior.
-- Load-test results apply to the recorded test environment and do not by themselves guarantee production capacity.
-
-## Project Work Split
-
-| Member | Ownership |
-|---|---|
-| Harshit | Detector module, fingerprints, scans, batching, and detection limitations |
-| Krishna | WebSocket rooms/events, Redis scaling, scoring, debounce, flags pipeline, and load test |
-| Abhishek | Authentication, role checks, exam/session APIs and models, admin configuration APIs, and seed data |
-| Kunal | Candidate exam UI, proctor console, live feed/grid, candidate drill-down and review UI, and frontend integration |
-
-All members contribute to integration, review, the README and prompt log, demo overlay/video, deployment, and preparation to explain the full system in the viva.
-
-## Prompt Log and Contribution
-
-Maintain [`PROMPTS.md`](./PROMPTS.md) with the 10–20 most important prompts used, in order, and a short note describing what each produced. Review AI-generated changes, commit working increments with meaningful messages, and ensure every member can explain their contribution and the system's main flows.
-
-## License
-
-This is a team examination project. Add a license only if the team has chosen one and has the right to apply it.
+## Known Limitations
+- Local 500-client benchmarks were run on a single host against local MongoDB and WSL2 Redis; production cloud latency depends on network hops between app, MongoDB Atlas, and Upstash/managed Redis.
+- Live deployment URLs and demo video links must be added prior to final submission.
