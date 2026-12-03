@@ -1,24 +1,52 @@
-import { checkDevToolsViewport, inspectElement, isProctorOwned, walkForeignElements } from './scanner.js';
+
+import {
+  checkDevToolsViewport,
+  inspectElement,
+  isProctorOwned,
+  walkForeignElements,
+} from './scanner.js';
 
 export function attachObservers(state) {
   const { pushSignal } = state;
   let blurTimer = null;
 
+  const inspectAddedNode = (node) => {
+    if (node instanceof Element) {
+      if (!isProctorOwned(node)) {
+        walkForeignElements(node, (el) =>
+          inspectElement(el, state)
+        );
+      }
+      return;
+    }
+
+    if (node instanceof DocumentFragment) {
+      const children = node.children;
+
+      for (let i = 0; i < children.length; i += 1) {
+        inspectAddedNode(children[i]);
+      }
+    }
+  };
+
   const observer = new MutationObserver((mutations) => {
     for (let i = 0; i < mutations.length; i += 1) {
-      const mut = mutations[i];
-      if (mut.type === 'attributes') {
-        if (!isProctorOwned(mut.target)) {
-          inspectElement(mut.target, state);
+      const mutation = mutations[i];
+
+      if (mutation.type === 'childList') {
+        const addedNodes = mutation.addedNodes;
+
+        for (let j = 0; j < addedNodes.length; j += 1) {
+          inspectAddedNode(addedNodes[j]);
         }
-        continue;
       }
-      const added = mut.addedNodes;
-      for (let j = 0; j < added.length; j += 1) {
-        const node = added[j];
-        if (!isProctorOwned(node)) {
-          walkForeignElements(node, (el) => inspectElement(el, state));
-        }
+
+      if (
+        mutation.type === 'attributes' &&
+        mutation.target instanceof Element &&
+        !isProctorOwned(mutation.target)
+      ) {
+        inspectElement(mutation.target, state);
       }
     }
   });
@@ -27,7 +55,7 @@ export function attachObservers(state) {
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ['style', 'class', 'hidden', 'open'],
+    attributeFilter: ['style', 'class', 'id', 'hidden', 'open'],
   });
 
   const handleBlur = () => {
@@ -37,10 +65,16 @@ export function attachObservers(state) {
       t: Date.now(),
       meta: {},
     });
+
     if (blurTimer) clearTimeout(blurTimer);
+
     blurTimer = setTimeout(() => {
       blurTimer = null;
-      if (document.visibilityState === 'visible' && !document.hasFocus()) {
+
+      if (
+        document.visibilityState === 'visible' &&
+        !document.hasFocus()
+      ) {
         pushSignal({
           code: 'FOCUS_LOST',
           severity: 'MED',
@@ -64,12 +98,14 @@ export function attachObservers(state) {
         clearTimeout(blurTimer);
         blurTimer = null;
       }
+
       pushSignal({
         code: 'TAB_SWITCH',
         severity: 'MED',
         t: Date.now(),
         meta: { reason: 'visibility_hidden' },
       });
+
       pushSignal({
         code: 'TAB_HIDDEN',
         severity: 'LOW',
@@ -91,9 +127,14 @@ export function attachObservers(state) {
   const handleKeyDown = (e) => {
     const key = (e.key || '').toUpperCase();
     const isF12 = key === 'F12';
+
     const isDevToolsShortcut =
-      ((e.ctrlKey || e.metaKey) && e.shiftKey && ['I', 'J', 'C'].includes(key)) ||
-      (e.metaKey && e.altKey && ['I', 'J', 'C'].includes(key)) ||
+      ((e.ctrlKey || e.metaKey) &&
+        e.shiftKey &&
+        ['I', 'J', 'C'].includes(key)) ||
+      (e.metaKey &&
+        e.altKey &&
+        ['I', 'J', 'C'].includes(key)) ||
       ((e.ctrlKey || e.metaKey) && key === 'U');
 
     if (isF12 || isDevToolsShortcut) {
@@ -129,7 +170,9 @@ export function attachObservers(state) {
 
   return () => {
     if (blurTimer) clearTimeout(blurTimer);
+
     observer.disconnect();
+
     window.removeEventListener('blur', handleBlur);
     window.removeEventListener('focus', handleFocus);
     document.removeEventListener('visibilitychange', handleVisibilityChange);
