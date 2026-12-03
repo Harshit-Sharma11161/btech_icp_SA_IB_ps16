@@ -20,6 +20,8 @@ export function startDetector(sendBatch, options = {}) {
     seenOverlayNodes: new WeakSet(),
     seenShadowNodes: new WeakSet(),
     seenFpNodes: new WeakSet(),
+    seenPopupNodes: new WeakSet(),
+    devToolsOpen: false,
     pushSignal: (sig) => batcher.push(sig),
   };
 
