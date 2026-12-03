@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Demo AI Overlay (PS16 Test Extension)",
+  "version": "1.0.0",
+  "description": "Injects a benign floating overlay panel for testing Browser Overlay Detection Dashboard.",
+  "content_scripts": [
+    {
+      "matches": ["http://localhost:*/*", "http://127.0.0.1:*/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["panel.html"],
+      "matches": ["<all_urls>"]
+    }
+  ]
+}
